@@ -1,0 +1,406 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account record isolating PII email and role metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["analyst", "reviewer"] },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Organisation": {
+      "title": "Organisation Workspace",
+      "description": "Tenant boundary isolating enterprise workspaces and compliance records.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "jurisdiction": { "type": "string", "maxLength": 120 },
+        "industry": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "jurisdiction", "industry", "createdAt", "updatedAt"]
+    },
+    "VeritasCase": {
+      "title": "VERITAS Contradiction Case",
+      "description": "Tracks a detected contradiction or document validity finding with neutral evidence comparison and gated resolution status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "caseNumber": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["location_mismatch", "expired_document", "identity_conflict", "registration_gap"] },
+        "dataOrigin": { "type": "string", "enum": ["real", "demo"] },
+        "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["Pending", "Under Review", "Needs More Evidence", "Resolved", "Rejected"] },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "claimField": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "claimValue": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "claimSource": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "claimExcerpt": { "type": "string", "maxLength": 800 },
+        "evidenceField": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "evidenceValue": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "evidenceSource": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "evidenceExcerpt": { "type": "string", "maxLength": 800 },
+        "neutralFinding": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "uploadDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "referenceDate": { "type": "string", "maxLength": 32 },
+        "validityStatus": { "type": "string", "enum": ["valid", "expired", "not_applicable", "missing_expiry"] },
+        "daysDelta": { "type": "number" },
+        "documentName": { "type": "string", "maxLength": 240 },
+        "documentVersion": { "type": "integer" },
+        "supportingDocsCount": { "type": "integer" },
+        "resolutionCount": { "type": "integer" },
+        "isApproved": { "type": "boolean" },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "caseNumber", "title", "category", "dataOrigin", "severity",
+        "status", "entityName", "claimField", "claimValue", "claimSource",
+        "claimExcerpt", "evidenceField", "evidenceValue", "evidenceSource",
+        "evidenceExcerpt", "neutralFinding", "uploadDate", "expiryDate",
+        "referenceDate", "validityStatus", "daysDelta", "documentName",
+        "documentVersion", "supportingDocsCount", "resolutionCount",
+        "isApproved", "approvedByUid", "approvedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "ResolutionRecord": {
+      "title": "Resolution Submission",
+      "description": "Explanation, corrective action, supporting evidence references, and human review decision for a VERITAS case.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submitterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actionTaken": { "type": "string", "enum": ["correct_profile", "replace_document", "submit_addendum", "dispute_flag", "provide_clarification"] },
+        "explanation": { "type": "string", "minLength": 15, "maxLength": 2000 },
+        "supportingDocIds": { "type": "array" },
+        "supportingDocSummary": { "type": "string", "maxLength": 400 },
+        "decision": { "type": "string", "enum": ["submitted", "approved", "rejected", "needs_more_evidence", "superseded"] },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "reviewNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "caseId", "ownerId", "submitterName", "actionTaken", "explanation",
+        "supportingDocIds", "supportingDocSummary", "decision", "reviewerUid",
+        "reviewerName", "reviewNotes", "createdAt", "updatedAt"
+      ]
+    },
+    "CaseDocument": {
+      "title": "Case Document Metadata",
+      "description": "Metadata and extracted evidence summary for uploaded, replacement, and supporting resolution documents.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fileSize": { "type": "integer" },
+        "docRole": { "type": "string", "enum": ["primary_evidence", "replacement", "supporting_resolution"] },
+        "version": { "type": "integer" },
+        "uploadDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "extractedLocation": { "type": "string", "maxLength": 240 },
+        "extractedExcerpt": { "type": "string", "maxLength": 3500 },
+        "extractionMethod": { "type": "string", "enum": ["gemini_api", "deterministic_parser", "demo_seed"] },
+        "sha256": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "caseId", "ownerId", "fileName", "mimeType", "fileSize", "docRole",
+        "version", "uploadDate", "expiryDate", "extractedLocation",
+        "extractedExcerpt", "extractionMethod", "sha256", "createdAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "Immutable Audit Log Entry",
+      "description": "Append-only record of case mutations, document uploads, resolution submissions, approvals, and rejections.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["analyst", "reviewer", "admin", "system"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "previousStatus": { "type": "string", "maxLength": 32 },
+        "newStatus": { "type": "string", "maxLength": 32 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "caseId", "ownerId", "actorName", "actorRole", "action",
+        "previousStatus", "newStatus", "details", "createdAt"
+      ]
+    },
+    "RegulusPolicy": {
+      "title": "REGULUS Compliance Policy",
+      "description": "Regulatory obligation and policy control record managed in the REGULUS module.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "jurisdiction": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "country": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "industry": { "type": "string", "maxLength": 100 },
+        "requirementType": { "type": "string", "enum": ["mandatory", "recommendation"] },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "lastCheckedDate": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Compliant", "Attention Needed", "Under Review"] },
+        "nextReviewDate": { "type": "string", "maxLength": 32 },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "dataOrigin": { "type": "string", "enum": ["real", "demo"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "code", "title", "jurisdiction", "category", "status",
+        "nextReviewDate", "summary", "dataOrigin", "createdAt", "updatedAt"
+      ]
+    },
+    "RegulusAuditLog": {
+      "title": "REGULUS Immutable Audit Log",
+      "description": "Append-only log tracking policy creation and status modifications in REGULUS.",
+      "type": "object",
+      "properties": {
+        "policyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "previousStatus": { "type": "string", "maxLength": 32 },
+        "newStatus": { "type": "string", "maxLength": 32 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "policyId", "ownerId", "actorName", "action",
+        "previousStatus", "newStatus", "details", "createdAt"
+      ]
+    },
+    "ResearchRecord": {
+      "title": "REGULUS Research Record",
+      "description": "Persisted grounded regulatory research memo with citations and retrieval timestamp.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "query": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "country": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "industry": { "type": "string", "maxLength": 100 },
+        "summaryMarkdown": { "type": "string", "minLength": 10, "maxLength": 12000 },
+        "citationsCount": { "type": "integer" },
+        "citationUrls": { "type": "array" },
+        "retrievedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "query", "country", "state", "industry",
+        "summaryMarkdown", "citationsCount", "citationUrls",
+        "retrievedAt", "createdAt"
+      ]
+    },
+    "ComplianceDeadline": {
+      "title": "CHRONOS Compliance Deadline",
+      "description": "Tracked regulatory filing deadline with urgency status and source citation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "authority": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "jurisdiction": { "type": "string", "maxLength": 120 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "deadlineType": { "type": "string", "enum": ["verified", "target", "suggested"] },
+        "status": { "type": "string", "enum": ["open", "completed", "dismissed"] },
+        "notes": { "type": "string", "maxLength": 800 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "dataOrigin": { "type": "string", "enum": ["real", "demo"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "title", "authority", "jurisdiction", "dueDate",
+        "deadlineType", "status", "notes", "dataOrigin", "createdAt", "updatedAt"
+      ]
+    },
+    "SystemAuditEvent": {
+      "title": "System-Wide Audit Trail Event",
+      "description": "Append-only cross-module audit event covering uploads, modifications, AI analysis, approvals, access changes, regulatory updates, and backups.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["document_upload", "data_modification", "ai_analysis", "approval_decision", "user_access", "regulatory_update", "backup_recovery"] },
+        "module": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "entityRef": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "category", "module", "action", "actorName", "actorRole", "entityRef", "details", "createdAt"]
+    },
+    "RegulatoryUpdate": {
+      "title": "Monitored Regulatory Change",
+      "description": "Live regulatory update detected from grounded search with source URL, publication date, affected organisations, and human verification status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "authority": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "jurisdiction": { "type": "string", "maxLength": 120 },
+        "country": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "industry": { "type": "string", "maxLength": 100 },
+        "changeType": { "type": "string", "enum": ["new_regulation", "amendment", "deadline_notice", "circular"] },
+        "publicationDate": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "explanation": { "type": "string", "maxLength": 1000 },
+        "supportingEvidence": { "type": "array" },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "affectedIndustries": { "type": "array" },
+        "affectedOrgIds": { "type": "array" },
+        "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+        "humanVerificationStatus": { "type": "string", "enum": ["pending_human_review", "verified", "dismissed"] },
+        "retrievedAt": { "type": "string", "maxLength": 40 },
+        "dataOrigin": { "type": "string", "enum": ["real", "demo"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "title", "authority", "jurisdiction", "country", "state", "industry",
+        "changeType", "publicationDate", "summary", "explanation", "supportingEvidence",
+        "sourceUrl", "affectedIndustries", "affectedOrgIds", "confidence",
+        "humanVerificationStatus", "retrievedAt", "dataOrigin", "createdAt", "updatedAt"
+      ]
+    },
+    "OrgMember": {
+      "title": "Organisation Membership Record",
+      "description": "Tenant-scoped RBAC role assignment entry managed by organisation owners or platform admins.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["super_admin", "org_admin", "compliance_officer", "auditor", "reviewer", "employee"] },
+        "status": { "type": "string", "enum": ["active", "invited", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "orgName", "ownerId", "userEmail", "role", "status", "createdAt", "updatedAt"]
+    },
+    "BackupManifest": {
+      "title": "Backup Integrity Manifest",
+      "description": "Append-only ledger recording SHA-256 backup export checksums and record counts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgScope": { "type": "string", "maxLength": 128 },
+        "schemaVersion": { "type": "string", "maxLength": 40 },
+        "sha256": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "totalRecords": { "type": "integer" },
+        "summaryText": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "orgScope", "schemaVersion", "sha256", "totalRecords", "summaryText", "createdAt"]
+    },
+    "AegisOneSession": {
+      "title": "AEGIS ONE Conversation Session",
+      "description": "Owner-scoped persistent AEGIS ONE multi-agent conversation history and human-approval action queue.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "activeModule": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "orgScopeLabel": { "type": "string", "maxLength": 120 },
+        "turns": { "type": "array" },
+        "pendingActions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "activeModule", "orgScopeLabel", "turns", "pendingActions", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document storing verified email and role."
+    },
+    "/organisations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organisation" },
+      "description": "Owner-scoped organisation workspace record with tenant settings."
+    },
+    "/veritas_cases/{caseId}": {
+      "schema": { "$ref": "#/entities/VeritasCase" },
+      "description": "Owner-scoped VERITAS contradiction cases with admin reviewer oversight."
+    },
+    "/veritas_cases/{caseId}/resolutions/{resolutionId}": {
+      "schema": { "$ref": "#/entities/ResolutionRecord" },
+      "description": "Subcollection of recorded resolutions and human review decisions."
+    },
+    "/veritas_cases/{caseId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/CaseDocument" },
+      "description": "Subcollection of document version metadata and extracted evidence."
+    },
+    "/veritas_cases/{caseId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only immutable audit history for every case action."
+    },
+    "/regulus_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/RegulusPolicy" },
+      "description": "Owner-scoped REGULUS regulatory compliance policy records."
+    },
+    "/regulus_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/RegulusAuditLog" },
+      "description": "Append-only immutable audit history for REGULUS policy mutations."
+    },
+    "/research_records/{recordId}": {
+      "schema": { "$ref": "#/entities/ResearchRecord" },
+      "description": "Owner-scoped grounded regulatory research snapshots."
+    },
+    "/compliance_deadlines/{deadlineId}": {
+      "schema": { "$ref": "#/entities/ComplianceDeadline" },
+      "description": "Owner-scoped CHRONOS compliance deadlines."
+    },
+    "/system_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SystemAuditEvent" },
+      "description": "Append-only cross-module audit trail events."
+    },
+    "/regulatory_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/RegulatoryUpdate" },
+      "description": "Owner-scoped live regulatory monitoring detections and change history."
+    },
+    "/org_members/{memberId}": {
+      "schema": { "$ref": "#/entities/OrgMember" },
+      "description": "Owner-scoped organisation RBAC membership records."
+    },
+    "/backup_manifests/{manifestId}": {
+      "schema": { "$ref": "#/entities/BackupManifest" },
+      "description": "Append-only ledger of exported backup integrity checksums."
+    },
+    "/aegis_one_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AegisOneSession" },
+      "description": "Owner-scoped persistent AEGIS ONE multi-agent conversation sessions and approval queue."
+    }
+  }
+}

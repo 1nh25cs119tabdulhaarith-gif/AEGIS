@@ -1,0 +1,30 @@
+{
+  "_instructions": "Do NOT commit fake credentials. In Firebase Console -> Project 'silent-pottery-ttpdm' -> Add app -> Android -> register package 'com.aegis.onevoice' (and 'com.aegis.onevoice.debug' for debug builds), add your SHA-1/SHA-256 signing fingerprints, download google-services.json, and save it as android-app/app/google-services.json.",
+  "project_info": {
+    "project_number": "438129552623",
+    "project_id": "silent-pottery-ttpdm",
+    "storage_bucket": "silent-pottery-ttpdm.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "REPLACE_WITH_ANDROID_APP_ID_FROM_FIREBASE_CONSOLE",
+        "android_client_info": {
+          "package_name": "com.aegis.onevoice"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "438129552623-jnbpdjib5ki9c7760ripaucvurknsei4.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "REPLACE_WITH_ANDROID_KEY_FROM_FIREBASE_CONSOLE"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}

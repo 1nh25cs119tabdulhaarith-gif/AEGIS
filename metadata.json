@@ -1,0 +1,6 @@
+{
+  "name": "AEGIS OneVoice",
+  "description": "Enterprise compliance, document verification, and contradiction resolution platform featuring the VERITAS audit engine and REGULUS policy registry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

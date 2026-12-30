@@ -1,0 +1,864 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && (
+          request.auth.token.email == '1nh25cs119tabdulhaarith@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function parentCaseExists(caseId) {
+      return exists(/databases/$(database)/documents/veritas_cases/$(caseId));
+    }
+
+    // Checks existing parent OR post-commit parent inside an atomic writeBatch
+    // Fixes the createVeritasCase batch PERMISSION_DENIED bug while remaining strictly gated.
+    function canAccessParentCase(caseId) {
+      return (
+        parentCaseExists(caseId)
+        && (
+          get(/databases/$(database)/documents/veritas_cases/$(caseId)).data.ownerId == request.auth.uid
+          || isAdmin()
+        )
+      ) || (
+        existsAfter(/databases/$(database)/documents/veritas_cases/$(caseId))
+        && (
+          getAfter(/databases/$(database)/documents/veritas_cases/$(caseId)).data.ownerId == request.auth.uid
+          || isAdmin()
+        )
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'orgId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role in ['analyst', 'reviewer', 'super_admin', 'org_admin', 'compliance_officer', 'auditor', 'employee']
+        && (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrganisation(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'jurisdiction', 'industry', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'jurisdiction', 'industry',
+          'state', 'entityType', 'annualTurnoverInr', 'employeeCount',
+          'exportsGoods', 'handlesFood', 'hasPhysicalPremises',
+          'deadlineAlertDays', 'retentionDays', 'monitoredStates', 'autoNotifyHighRisk',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
+        && data.jurisdiction is string && data.jurisdiction.size() <= 120
+        && data.industry is string && data.industry.size() <= 120
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && (!('entityType' in data) || (data.entityType is string && data.entityType.size() <= 60))
+        && (!('annualTurnoverInr' in data) || ((data.annualTurnoverInr is int || data.annualTurnoverInr is float) && data.annualTurnoverInr >= 0))
+        && (!('employeeCount' in data) || (data.employeeCount is int && data.employeeCount >= 0 && data.employeeCount <= 1000000))
+        && (!('exportsGoods' in data) || data.exportsGoods is bool)
+        && (!('handlesFood' in data) || data.handlesFood is bool)
+        && (!('hasPhysicalPremises' in data) || data.hasPhysicalPremises is bool)
+        && (!('deadlineAlertDays' in data) || (data.deadlineAlertDays is int && data.deadlineAlertDays >= 1 && data.deadlineAlertDays <= 90))
+        && (!('retentionDays' in data) || (data.retentionDays is int && data.retentionDays >= 30 && data.retentionDays <= 3650))
+        && (!('monitoredStates' in data) || (data.monitoredStates is list && data.monitoredStates.size() <= 20 && (data.monitoredStates.size() == 0 || data.monitoredStates[0] is string)))
+        && (!('autoNotifyHighRisk' in data) || data.autoNotifyHighRisk is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeadline(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'authority', 'jurisdiction', 'dueDate',
+          'deadlineType', 'status', 'notes', 'dataOrigin', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'authority', 'jurisdiction', 'dueDate',
+          'deadlineType', 'status', 'notes', 'sourceUrl', 'dataOrigin', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.authority is string && data.authority.size() >= 2 && data.authority.size() <= 140
+        && data.jurisdiction is string && data.jurisdiction.size() <= 120
+        && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 32
+        && data.deadlineType in ['verified', 'target', 'suggested']
+        && data.status in ['open', 'completed', 'dismissed']
+        && data.notes is string && data.notes.size() <= 800
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 500))
+        && data.dataOrigin in ['real', 'demo']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll([
+          'ownerId', 'caseNumber', 'title', 'category', 'dataOrigin', 'severity',
+          'status', 'entityName', 'claimField', 'claimValue', 'claimSource',
+          'claimExcerpt', 'evidenceField', 'evidenceValue', 'evidenceSource',
+          'evidenceExcerpt', 'neutralFinding', 'uploadDate', 'expiryDate',
+          'referenceDate', 'validityStatus', 'daysDelta', 'documentName',
+          'documentVersion', 'supportingDocsCount', 'resolutionCount',
+          'isApproved', 'approvedByUid', 'approvedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orgId', 'caseNumber', 'title', 'category', 'dataOrigin', 'severity',
+          'status', 'entityName', 'claimField', 'claimValue', 'claimSource',
+          'claimExcerpt', 'evidenceField', 'evidenceValue', 'evidenceSource',
+          'evidenceExcerpt', 'neutralFinding', 'uploadDate', 'expiryDate',
+          'referenceDate', 'validityStatus', 'daysDelta', 'documentName',
+          'documentVersion', 'supportingDocsCount', 'resolutionCount',
+          'isApproved', 'approvedByUid', 'approvedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128))
+        && data.caseNumber is string && data.caseNumber.size() >= 3 && data.caseNumber.size() <= 40
+        && data.caseNumber.matches('^[A-Z0-9\\-]+$')
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.category in ['location_mismatch', 'expired_document', 'identity_conflict', 'registration_gap']
+        && data.dataOrigin in ['real', 'demo']
+        && data.severity in ['high', 'medium', 'low']
+        && data.status in ['Pending', 'Under Review', 'Needs More Evidence', 'Resolved', 'Rejected']
+        && data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 160
+        && data.claimField is string && data.claimField.size() >= 1 && data.claimField.size() <= 100
+        && data.claimValue is string && data.claimValue.size() >= 1 && data.claimValue.size() <= 240
+        && data.claimSource is string && data.claimSource.size() >= 1 && data.claimSource.size() <= 240
+        && data.claimExcerpt is string && data.claimExcerpt.size() <= 800
+        && data.evidenceField is string && data.evidenceField.size() >= 1 && data.evidenceField.size() <= 100
+        && data.evidenceValue is string && data.evidenceValue.size() >= 1 && data.evidenceValue.size() <= 240
+        && data.evidenceSource is string && data.evidenceSource.size() >= 1 && data.evidenceSource.size() <= 240
+        && data.evidenceExcerpt is string && data.evidenceExcerpt.size() <= 800
+        && data.neutralFinding is string && data.neutralFinding.size() >= 5 && data.neutralFinding.size() <= 1000
+        && data.uploadDate is string && data.uploadDate.size() <= 32
+        && data.expiryDate is string && data.expiryDate.size() <= 32
+        && data.referenceDate is string && data.referenceDate.size() <= 32
+        && data.validityStatus in ['valid', 'expired', 'not_applicable', 'missing_expiry']
+        && (data.daysDelta is int || data.daysDelta is float)
+        && data.documentName is string && data.documentName.size() <= 240
+        && data.documentVersion is int && data.documentVersion >= 1
+        && data.supportingDocsCount is int && data.supportingDocsCount >= 0
+        && data.resolutionCount is int && data.resolutionCount >= 0
+        && data.isApproved is bool
+        && data.approvedByUid is string && data.approvedByUid.size() <= 128
+        && data.approvedByName is string && data.approvedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResolution(data, caseId) {
+      return data.keys().hasAll([
+          'caseId', 'ownerId', 'submitterName', 'actionTaken', 'explanation',
+          'supportingDocIds', 'supportingDocSummary', 'decision',
+          'reviewerUid', 'reviewerName', 'reviewNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'caseId', 'ownerId', 'submitterName', 'actionTaken', 'explanation',
+          'supportingDocIds', 'supportingDocSummary', 'decision',
+          'reviewerUid', 'reviewerName', 'reviewNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.caseId is string && data.caseId == caseId && data.caseId.size() <= 128
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.submitterName is string && data.submitterName.size() >= 1 && data.submitterName.size() <= 120
+        && data.actionTaken in ['correct_profile', 'replace_document', 'submit_addendum', 'dispute_flag', 'provide_clarification']
+        && data.explanation is string && data.explanation.size() >= 15 && data.explanation.size() <= 2000
+        && data.supportingDocIds is list && data.supportingDocIds.size() <= 10
+        && (data.supportingDocIds.size() == 0 || data.supportingDocIds[0] is string)
+        && data.supportingDocSummary is string && data.supportingDocSummary.size() <= 400
+        && data.decision in ['submitted', 'approved', 'rejected', 'needs_more_evidence', 'superseded']
+        && data.reviewerUid is string && data.reviewerUid.size() <= 128
+        && data.reviewerName is string && data.reviewerName.size() <= 120
+        && data.reviewNotes is string && data.reviewNotes.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocument(data, caseId) {
+      return data.keys().hasAll([
+          'caseId', 'ownerId', 'fileName', 'mimeType', 'fileSize', 'docRole',
+          'version', 'uploadDate', 'expiryDate', 'extractedLocation',
+          'extractedExcerpt', 'extractionMethod', 'sha256', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'caseId', 'ownerId', 'fileName', 'mimeType', 'fileSize', 'docRole',
+          'version', 'uploadDate', 'expiryDate', 'extractedLocation',
+          'extractedExcerpt', 'extractionMethod', 'sha256', 'createdAt'
+        ])
+        && data.caseId is string && data.caseId == caseId && data.caseId.size() <= 128
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 240
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 25000000
+        && data.docRole in ['primary_evidence', 'replacement', 'supporting_resolution']
+        && data.version is int && data.version >= 1
+        && data.uploadDate is string && data.uploadDate.size() <= 32
+        && data.expiryDate is string && data.expiryDate.size() <= 32
+        && data.extractedLocation is string && data.extractedLocation.size() <= 240
+        && data.extractedExcerpt is string && data.extractedExcerpt.size() <= 3500
+        && data.extractionMethod in ['gemini_api', 'deterministic_parser', 'demo_seed']
+        && data.sha256 is string && data.sha256.size() >= 8 && data.sha256.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, caseId) {
+      return data.keys().hasAll([
+          'caseId', 'ownerId', 'actorName', 'actorRole', 'action',
+          'previousStatus', 'newStatus', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'caseId', 'ownerId', 'actorName', 'actorRole', 'action',
+          'previousStatus', 'newStatus', 'details', 'createdAt'
+        ])
+        && data.caseId is string && data.caseId == caseId && data.caseId.size() <= 128
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole in ['analyst', 'reviewer', 'admin', 'system']
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.previousStatus is string && data.previousStatus.size() <= 32
+        && data.newStatus is string && data.newStatus.size() <= 32
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPolicy(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'title', 'jurisdiction', 'category', 'status',
+          'nextReviewDate', 'summary', 'dataOrigin', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'title', 'jurisdiction', 'country', 'state', 'industry',
+          'requirementType', 'sourceUrl', 'lastCheckedDate', 'category', 'status',
+          'nextReviewDate', 'summary', 'dataOrigin', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 40
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 120
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && (!('industry' in data) || (data.industry is string && data.industry.size() <= 100))
+        && (!('requirementType' in data) || data.requirementType in ['mandatory', 'recommendation'])
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 500))
+        && (!('lastCheckedDate' in data) || (data.lastCheckedDate is string && data.lastCheckedDate.size() <= 32))
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && data.status in ['Compliant', 'Attention Needed', 'Under Review']
+        && data.nextReviewDate is string && data.nextReviewDate.size() <= 32
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 800
+        && data.dataOrigin in ['real', 'demo']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegulusAuditLog(data) {
+      return data.keys().hasAll([
+          'policyId', 'ownerId', 'actorName', 'action',
+          'previousStatus', 'newStatus', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'policyId', 'ownerId', 'actorName', 'action',
+          'previousStatus', 'newStatus', 'details', 'createdAt'
+        ])
+        && data.policyId is string && data.policyId.size() >= 1 && data.policyId.size() <= 128
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.previousStatus is string && data.previousStatus.size() <= 32
+        && data.newStatus is string && data.newStatus.size() <= 32
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidResearchRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'query', 'country', 'state', 'industry',
+          'summaryMarkdown', 'citationsCount', 'citationUrls',
+          'retrievedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'query', 'country', 'state', 'industry',
+          'summaryMarkdown', 'citationsCount', 'citationUrls',
+          'retrievedAt', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.query is string && data.query.size() >= 5 && data.query.size() <= 500
+        && data.country is string && data.country.size() <= 80
+        && data.state is string && data.state.size() <= 80
+        && data.industry is string && data.industry.size() <= 100
+        && data.summaryMarkdown is string && data.summaryMarkdown.size() >= 10 && data.summaryMarkdown.size() <= 12000
+        && data.citationsCount is int && data.citationsCount >= 0 && data.citationsCount <= 50
+        && data.citationUrls is list && data.citationUrls.size() <= 30
+        && (data.citationUrls.size() == 0 || data.citationUrls[0] is string)
+        && data.retrievedAt is string && data.retrievedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemAuditEvent(data) {
+      return data.keys().hasAll([
+          'ownerId', 'category', 'module', 'action', 'actorName',
+          'actorRole', 'entityRef', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orgId', 'category', 'module', 'action', 'actorName',
+          'actorRole', 'entityRef', 'details', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128))
+        && data.category in [
+          'document_upload', 'data_modification', 'ai_analysis',
+          'approval_decision', 'user_access', 'regulatory_update', 'backup_recovery'
+        ]
+        && data.module is string && data.module.size() >= 2 && data.module.size() <= 40
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole is string && data.actorRole.size() >= 2 && data.actorRole.size() <= 40
+        && data.entityRef is string && data.entityRef.size() <= 128
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRegulatoryUpdate(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'authority', 'jurisdiction', 'country', 'state', 'industry',
+          'changeType', 'publicationDate', 'summary', 'explanation', 'supportingEvidence',
+          'sourceUrl', 'affectedIndustries', 'affectedOrgIds', 'confidence',
+          'humanVerificationStatus', 'retrievedAt', 'dataOrigin', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'authority', 'jurisdiction', 'country', 'state', 'industry',
+          'changeType', 'publicationDate', 'summary', 'explanation', 'supportingEvidence',
+          'sourceUrl', 'affectedIndustries', 'affectedOrgIds', 'confidence',
+          'humanVerificationStatus', 'retrievedAt', 'dataOrigin', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.authority is string && data.authority.size() >= 2 && data.authority.size() <= 140
+        && data.jurisdiction is string && data.jurisdiction.size() <= 120
+        && data.country is string && data.country.size() <= 80
+        && data.state is string && data.state.size() <= 80
+        && data.industry is string && data.industry.size() <= 100
+        && data.changeType in ['new_regulation', 'amendment', 'deadline_notice', 'circular']
+        && data.publicationDate is string && data.publicationDate.size() <= 40
+        && data.summary is string && data.summary.size() <= 1000
+        && data.explanation is string && data.explanation.size() <= 1000
+        && data.supportingEvidence is list && data.supportingEvidence.size() <= 10
+        && (data.supportingEvidence.size() == 0 || data.supportingEvidence[0] is string)
+        && data.sourceUrl is string && data.sourceUrl.size() <= 500
+        && data.affectedIndustries is list && data.affectedIndustries.size() <= 15
+        && (data.affectedIndustries.size() == 0 || data.affectedIndustries[0] is string)
+        && data.affectedOrgIds is list && data.affectedOrgIds.size() <= 25
+        && (data.affectedOrgIds.size() == 0 || data.affectedOrgIds[0] is string)
+        && data.confidence in ['high', 'medium', 'low']
+        && data.humanVerificationStatus in ['pending_human_review', 'verified', 'dismissed']
+        && data.retrievedAt is string && data.retrievedAt.size() <= 40
+        && data.dataOrigin in ['real', 'demo']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgMember(data) {
+      return data.keys().hasAll([
+          'orgId', 'orgName', 'ownerId', 'userEmail', 'role', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orgId', 'orgName', 'ownerId', 'userEmail', 'userUid', 'role', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId is string && data.orgId.size() >= 1 && data.orgId.size() <= 128
+        && data.orgName is string && data.orgName.size() >= 1 && data.orgName.size() <= 160
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && (!('userUid' in data) || (data.userUid is string && data.userUid.size() <= 128))
+        && data.role in ['super_admin', 'org_admin', 'compliance_officer', 'auditor', 'reviewer', 'employee']
+        && data.status in ['active', 'invited', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupManifest(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orgScope', 'schemaVersion', 'sha256', 'totalRecords', 'summaryText', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orgScope', 'schemaVersion', 'sha256', 'totalRecords', 'summaryText', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.orgScope is string && data.orgScope.size() <= 128
+        && data.schemaVersion is string && data.schemaVersion.size() >= 1 && data.schemaVersion.size() <= 40
+        && data.sha256 is string && data.sha256.size() >= 16 && data.sha256.size() <= 64
+        && data.totalRecords is int && data.totalRecords >= 0 && data.totalRecords <= 100000
+        && data.summaryText is string && data.summaryText.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAegisOneSession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'activeModule', 'orgScopeLabel',
+          'turns', 'pendingActions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'activeModule', 'orgScopeLabel',
+          'turns', 'pendingActions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.activeModule is string && data.activeModule.size() >= 1 && data.activeModule.size() <= 32
+        && data.orgScopeLabel is string && data.orgScopeLabel.size() <= 120
+        && data.turns is list && data.turns.size() <= 24
+        && (data.turns.size() == 0 || data.turns[0] is map)
+        && data.pendingActions is list && data.pendingActions.size() <= 20
+        && (data.pendingActions.size() == 0 || data.pendingActions[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Group Rules (for cross-case Evidence Vault & Audit Log hydration) ---
+    match /{path=**}/documents/{docId} {
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+    match /{path=**}/audit_logs/{logId} {
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().role == 'analyst'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'orgId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /organisations/{orgId} {
+      allow get: if isValidId(orgId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(orgId)
+        && isValidOrganisation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(orgId)
+        && isValidOrganisation(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'jurisdiction', 'industry', 'state', 'entityType',
+          'annualTurnoverInr', 'employeeCount', 'exportsGoods',
+          'handlesFood', 'hasPhysicalPremises',
+          'deadlineAlertDays', 'retentionDays', 'monitoredStates', 'autoNotifyHighRisk',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /veritas_cases/{caseId} {
+      allow get: if isValidId(caseId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(caseId)
+        && isValidCase(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().isApproved == false
+        && incoming().approvedByUid == ''
+        && incoming().approvedByName == ''
+        && incoming().resolutionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(caseId)
+        && isValidCase(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().caseNumber == existing().caseNumber
+        && incoming().dataOrigin == existing().dataOrigin
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && (
+          // Action 1: Record resolution / submit for review (Pending, Rejected, or Needs More Evidence -> Under Review)
+          (
+            existing().status in ['Pending', 'Rejected', 'Needs More Evidence']
+            && incoming().status == 'Under Review'
+            && incoming().isApproved == false
+            && incoming().supportingDocsCount >= 1
+            && incoming().resolutionCount >= existing().resolutionCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'supportingDocsCount', 'resolutionCount', 'isApproved',
+              'approvedByUid', 'approvedByName', 'updatedAt'
+            ])
+          )
+          // Action 2: Replace document & recalculate contradiction / expiry validity (only when not Resolved)
+          || (
+            existing().status != 'Resolved'
+            && incoming().isApproved == false
+            && incoming().documentVersion == existing().documentVersion + 1
+            && incoming().status in ['Pending', 'Under Review', 'Needs More Evidence']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'evidenceValue', 'evidenceSource', 'evidenceExcerpt', 'neutralFinding',
+              'uploadDate', 'expiryDate', 'referenceDate', 'validityStatus', 'daysDelta',
+              'documentName', 'documentVersion', 'supportingDocsCount', 'status',
+              'isApproved', 'approvedByUid', 'approvedByName', 'updatedAt'
+            ])
+          )
+          // Action 3: Human approval to mark Resolved (MUST be Under Review + evidence + resolution + admin approval)
+          || (
+            isAdmin()
+            && existing().status == 'Under Review'
+            && incoming().status == 'Resolved'
+            && incoming().isApproved == true
+            && incoming().approvedByUid == request.auth.uid
+            && incoming().approvedByName.size() >= 1
+            && incoming().supportingDocsCount >= 1
+            && incoming().resolutionCount >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'isApproved', 'approvedByUid', 'approvedByName', 'updatedAt'
+            ])
+          )
+          // Action 4: Human rejection or clarification request (Under Review -> Rejected | Needs More Evidence)
+          || (
+            isAdmin()
+            && existing().status == 'Under Review'
+            && incoming().status in ['Rejected', 'Needs More Evidence']
+            && incoming().isApproved == false
+            && incoming().approvedByUid == ''
+            && incoming().approvedByName == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'isApproved', 'approvedByUid', 'approvedByName', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      match /resolutions/{resolutionId} {
+        allow get: if isValidId(caseId) && isValidId(resolutionId) && isSignedIn() && canAccessParentCase(caseId);
+        allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(caseId)
+          && isValidId(resolutionId)
+          && isValidResolution(incoming(), caseId)
+          && canAccessParentCase(caseId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().decision == 'submitted'
+          && incoming().reviewerUid == ''
+          && incoming().reviewerName == ''
+          && incoming().supportingDocIds.size() >= 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerified()
+          && isValidId(caseId)
+          && isValidId(resolutionId)
+          && isValidResolution(incoming(), caseId)
+          && existing().decision == 'submitted'
+          && incoming().caseId == existing().caseId
+          && incoming().ownerId == existing().ownerId
+          && incoming().explanation == existing().explanation
+          && incoming().supportingDocIds == existing().supportingDocIds
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isAdmin()
+              && incoming().decision in ['approved', 'rejected', 'needs_more_evidence']
+              && incoming().reviewerUid == request.auth.uid
+              && incoming().reviewerName.size() >= 1
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'decision', 'reviewerUid', 'reviewerName', 'reviewNotes', 'updatedAt'
+              ])
+            )
+            || (
+              (existing().ownerId == request.auth.uid || isAdmin())
+              && incoming().decision == 'superseded'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'decision', 'reviewNotes', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      match /documents/{docId} {
+        allow get: if isValidId(caseId) && isValidId(docId) && isSignedIn() && canAccessParentCase(caseId);
+        allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(caseId)
+          && isValidId(docId)
+          && isValidDocument(incoming(), caseId)
+          && canAccessParentCase(caseId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+
+      match /audit_logs/{logId} {
+        allow get: if isValidId(caseId) && isValidId(logId) && isSignedIn() && canAccessParentCase(caseId);
+        allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(caseId)
+          && isValidId(logId)
+          && isValidAuditLog(incoming(), caseId)
+          && canAccessParentCase(caseId)
+          && incoming().createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    match /regulus_policies/{policyId} {
+      allow get: if isValidId(policyId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(policyId)
+        && isValidPolicy(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(policyId)
+        && isValidPolicy(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().code == existing().code
+        && incoming().dataOrigin == existing().dataOrigin
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'nextReviewDate', 'lastCheckedDate', 'summary', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /regulus_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidRegulusAuditLog(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /research_records/{recordId} {
+      allow get: if isValidId(recordId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(recordId)
+        && isValidResearchRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /compliance_deadlines/{deadlineId} {
+      allow get: if isValidId(deadlineId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(deadlineId)
+        && isValidDeadline(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(deadlineId)
+        && isValidDeadline(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().dataOrigin == existing().dataOrigin
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'dueDate', 'deadlineType', 'notes', 'sourceUrl', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /system_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidSystemAuditEvent(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /regulatory_updates/{updateId} {
+      allow get: if isValidId(updateId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(updateId)
+        && isValidRegulatoryUpdate(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(updateId)
+        && isValidRegulatoryUpdate(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().dataOrigin == existing().dataOrigin
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'humanVerificationStatus', 'affectedOrgIds', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /org_members/{memberId} {
+      allow get: if isValidId(memberId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(memberId)
+        && isValidOrgMember(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().role != 'super_admin'
+        && exists(/databases/$(database)/documents/organisations/$(incoming().orgId))
+        && (
+          isAdmin()
+          || get(/databases/$(database)/documents/organisations/$(incoming().orgId)).data.ownerId == request.auth.uid
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(memberId)
+        && isValidOrgMember(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().orgId == existing().orgId
+        && incoming().userEmail == existing().userEmail
+        && incoming().role != 'super_admin'
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /backup_manifests/{manifestId} {
+      allow get: if isValidId(manifestId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(manifestId)
+        && isValidBackupManifest(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /aegis_one_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(sessionId)
+        && isValidAegisOneSession(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(sessionId)
+        && isValidAegisOneSession(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'activeModule', 'orgScopeLabel', 'turns', 'pendingActions', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(sessionId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}
